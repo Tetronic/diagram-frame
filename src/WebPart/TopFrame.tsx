@@ -57,12 +57,41 @@ export function TopFrame(props: ITopFrameProps) {
     'pub', // Publisher
     'vsd', 'vsdx', // Visio
     'odt', 'ods', 'odp', // OpenDocument Text/Spreadsheet/Presentation
-    'rtf' // Rich Text Format
+    'rtf', // Rich Text Format
+    'pdf' // PDF
   ]);
 
   const isOfficeFileExtension = (url: string) => {
     const extension = url.split('.').pop().toLowerCase().split(/#|\?/)[0];
     return officeExtensions.has(extension);
+  }
+
+  const getURLForOfficeExtension = (url: string) => {
+    const extension = url.split('.').pop().toLowerCase().split(/#|\?/)[0];
+    switch(extension) {
+      case 'doc':
+      case 'docx':
+      case 'dot':
+      case 'dotx':
+        return 'ms-word:ofe|u|' + url;
+      case 'xls':
+      case 'xlsx':
+      case 'xlsm':
+      case 'xltx':
+      case 'xltm':
+        return 'ms-excel:ofe|u|' + url;
+      case 'ppt':
+      case 'pptx':
+      case 'pps':
+      case 'ppsx':
+      case 'pot':
+      case 'potx':
+        return 'ms-powerpoint:ofe|u|' + url;
+      case 'pdf':
+        return url;
+      case 'default':
+        return url;
+    }
   }
 
   const onVisioSelectionChanged = async (args: Visio.SelectionChangedEventArgs) => {
@@ -76,9 +105,15 @@ export function TopFrame(props: ITopFrameProps) {
         if (parsed) {
           if (parsed.external) {
 
-            const fileUrl = new URL(parsed.url);
-            if (props.forceOpeningOfficeFilesOnline && isOfficeFileExtension(parsed.url)) {
-              fileUrl.searchParams.append('web', '1');
+            let fileUrl = new URL(parsed.url);
+
+            if (isOfficeFileExtension(parsed.url)) {
+
+              if (props.forceOpeningOfficeFilesOnline) {
+                fileUrl.searchParams.append('web', '1');
+              } else {                
+                fileUrl = new URL(getURLForOfficeExtension(parsed.url));
+              }
             }
 
             if (props.openHyperlinksInNewWindow)
