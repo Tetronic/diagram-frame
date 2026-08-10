@@ -25,3 +25,8 @@ You can add webpart as a standard building block:
 - Support for custom width/height setting
 - Support disabling menu items
 - Support disabling some interactivity
+- Support automatic zoom detection for maximize display. Works for various resolutions (full screen, tablet or smartphone view) and for various display types like standard monitor or retina displays
+
+## Improvements
+
+- if auto zoom is on, the diagram reloads a bit too often (in total about 4 times). This is due to the visio api, which doesn't support hiding the diagram during resolution determination.
