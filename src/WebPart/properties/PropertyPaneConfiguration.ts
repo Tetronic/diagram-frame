@@ -29,7 +29,10 @@ export class PropertyPaneConfiguration {
                   label: strings.FieldStartPage,
                   description: strings.FieldStartPageDescription
                 }),
-
+                PropertyPaneToggle('maxZoom', {
+                  label: strings.FieldMaxZoom,
+                  inlineLabel: true
+                }),
                 PropertyPaneTextField('zoom', {
                   label: strings.FieldZoom,
                   description: strings.FieldZoomDescription

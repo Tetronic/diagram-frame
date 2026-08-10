@@ -12,6 +12,7 @@ define([], function() {
     FieldForceOpenOfficeFiles: "Office-Dateien sofort öffnen",
     FieldHeight: "Diagram Höhe",
     FieldHeightDescription: "Specify height value and units",
+    FieldMaxZoom: "Zoom automatisch für Maximalgrößen berechnen",
     FieldHyperlinksNewWindow: "Hyperlinks in neuem Fenster öffnen",
     FieldStartPage: "Initiale Seite",
     FieldStartPageDescription: "Gibt die Seite (Name) an, die beim Start geladen wird.",

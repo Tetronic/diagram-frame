@@ -20,4 +20,6 @@ export interface IWebPartProps {
   forceOpeningOfficeFilesOnline: boolean;
 
   zoom: number;
+  maxZoom: boolean;
+  widgetWidth: number;
 }

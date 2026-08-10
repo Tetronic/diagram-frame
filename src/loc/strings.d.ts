@@ -46,6 +46,7 @@ declare interface IWebPartStrings {
   FieldEnableNavigation: string;
   FieldForceOpenOfficeFiles: string;
   FieldHyperlinksNewWindow: string;
+  FieldMaxZoom: string;
   inches: string;
   millimeters: string;
   NavigationHome: string;

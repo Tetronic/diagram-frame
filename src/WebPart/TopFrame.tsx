@@ -6,6 +6,7 @@ import { Utils } from './Utils';
 import { ErrorPlaceholder } from './components/ErrorPlaceholder';
 import { Breadcrumb, IBreadcrumbItem, MessageBar, MessageBarType, Spinner, Stack, ThemeProvider } from '@fluentui/react';
 import * as strings from 'WebPartStrings';
+import useSize from "./GetWindowSizes";
 
 interface ITopFrameProps extends IWebPartProps {
   context: WebPartContext;
@@ -22,6 +23,12 @@ export function TopFrame(props: ITopFrameProps) {
   const refSession = React.useRef<OfficeExtension.EmbeddedSession>(null);
 
   const refDefaultPageName = React.useRef({});
+
+  const windowSize = useSize();
+
+  // this needs useState, useRef is not sufficient (for the case the auto-zoom-factor is not enabled)
+  const [maxZoomDynamic, setMaxZoomDynamic] = React.useState(-1);
+
 
   const getVisioLink = async (args: Visio.SelectionChangedEventArgs) => {
     return await Visio.run(refSession.current, async (ctx) => {
@@ -149,9 +156,39 @@ export function TopFrame(props: ITopFrameProps) {
 
   const getPage = async () => {
     return await Visio.run(refSession.current, async ctx => {
-      const page = ctx.document.getActivePage().load('name');
+      const page = ctx.document.getActivePage().load('name,width,height');
       await ctx.sync();
       console.log(`[DiagramFrame] get page returned '${page.name}'`);
+      if ((props.maxZoom) && (page.width !== -1) && (page.height !== -1)) {
+        // props.width or props.height is a string and has one of the following formats:
+        // - for using 100% of widget size: "100%""
+        // - for using 100% of window screen size: "100vw" or "100vh" (w for width and h for height)
+        // - for using 20 cm: "20cm"
+        // - for using 20 inch: "20in"
+        // - for using 20 mm: "20mm"
+        // - for using 20 points: "20pt"
+        // - for using 20 pixel: "20px"
+        let webPartWidthUnitType = -1;
+        let webPartHeightUnitType = -1;
+        if (props.width.length > 0) {
+          webPartWidthUnitType = getSizeUnitTypeBySizeString(props.width);
+        }
+        if (props.height.length > 0) {
+          webPartHeightUnitType = getSizeUnitTypeBySizeString(props.height);
+        }
+
+        let convertedWebPartWidth = -1;
+        let convertedWebPartHeight = -1;
+        convertedWebPartWidth = getNumberByWebPartPropertyString(props.width, webPartWidthUnitType);
+        convertedWebPartHeight = getNumberByWebPartPropertyString(props.height, webPartHeightUnitType);
+        // the zoom factor is now clear, so now it's necessary to execute another useEffect-Hook for the rendering. This happends when props.zoom is assigned.
+        props.zoom = getMaxZoomFactor(convertedWebPartWidth, convertedWebPartHeight, page.width, page.height, props.widgetWidth);
+        props.zoom = Math.round(props.zoom);
+        setMaxZoomDynamic(props.zoom);
+      } else if((!props.maxZoom) && (page.width !== -1) && (page.height !== -1)) {
+        setMaxZoomDynamic(-1);
+      }
+
       return page.name;
     })
   }
@@ -199,6 +236,7 @@ export function TopFrame(props: ITopFrameProps) {
 
         await ctx.sync();
 
+
         refDefaultPageName.current[url] = defaultPage.name;
 
         if (startPage) {
@@ -238,6 +276,92 @@ export function TopFrame(props: ITopFrameProps) {
     });
   }
 
+  const getMaxZoomFactor = (webPartWidthParam: number, webPartHeightParam: number, visioFileWidthParam: number, visioFileHeightParam: number,
+    widgetWidthParam: number) => {
+    
+    const currWindowWidthInPx = windowSize[0];
+    const currWindowHeightInPx = windowSize[1];
+
+    // dpi
+    const factorForPixelDensity = 96;
+
+    const visioFileWidthInPx = visioFileWidthParam * factorForPixelDensity;
+    const visioFileHeightInPx = visioFileHeightParam * factorForPixelDensity;
+    
+    const maxZoomX = widgetWidthParam / visioFileWidthInPx * 100;
+    const maxZoomY = (currWindowHeightInPx * webPartHeightParam / 100)  / visioFileHeightInPx * 100;
+
+    return maxZoomX > maxZoomY ? maxZoomY : maxZoomX;
+  }
+
+  // param sizeAsString expects one of the following formats:
+  // - for using 100% of widget (= WebPart) size: "100%""
+  // - for using 100% of window screen size: "100vw" or "100vh" (depending on width or height)
+  // - for using 20 cm: "20cm"
+  // - for using 20 inch: "20in"
+  // - for using 20 mm: "20mm"
+  // - for using 20 points: "20pt"
+  // - for using 20 pixel: "20px"
+  const getSizeUnitTypeBySizeString = (sizeAsString: string) => {
+    
+    let sizeUnitType = -1;
+    if (sizeAsString.length > 2) {
+      if (sizeAsString.indexOf("%") >= 0) {
+        sizeUnitType = 0;
+      } else if (sizeAsString.indexOf("v") >= 0) {
+        sizeUnitType = 1;
+      } else if (sizeAsString.indexOf("cm") >= 0) {
+        sizeUnitType = 2;
+      } else if (sizeAsString.indexOf("in") >= 0) {
+        sizeUnitType = 3;
+      } else if (sizeAsString.indexOf("mm") >= 0) {
+        sizeUnitType = 4;
+      } else if (sizeAsString.indexOf("pt") >= 0) {
+        sizeUnitType = 5;
+      } else if (sizeAsString.indexOf("px") >= 0) {
+        sizeUnitType = 6;
+      }
+    }
+    return sizeUnitType;
+
+  } 
+
+  // see function "getSizeUnitTypeBySizeString"
+  const getNumberByWebPartPropertyString = (propertyAsString: string, sizeUnitType: number) => {
+    let numberValue = -1;
+    
+    if ((sizeUnitType < 0) || (sizeUnitType > 6)) {
+      return numberValue;
+    }
+    let unitSubString = "";
+    switch(sizeUnitType) {
+      case 0:
+        unitSubString = "%";
+        break;
+      case 1:
+        unitSubString = "v";
+        break;
+      case 2:
+        unitSubString = "cm";
+        break;
+      case 3:
+        unitSubString = "in";
+        break;
+      case 4:
+        unitSubString = "mm";
+        break;
+      case 5:
+        unitSubString = "pt";
+        break;
+      case 6:
+        unitSubString = "px";
+        break;
+    }
+    numberValue = Number(propertyAsString.substring(0, propertyAsString.indexOf(unitSubString)));
+
+    return numberValue;
+  }
+
   const reloadEmbed = async (opts: { url: string, label: string, retry: number }) => {
 
     setError('');
@@ -255,8 +379,12 @@ export function TopFrame(props: ITopFrameProps) {
 
         let resolved = await Utils.resolveUrl(props.context, newBaseUrl);
 
-        if (props.zoom)
-          resolved = resolved + `&wdzoom=${props.zoom}`;
+        if (maxZoomDynamic !== -1) {
+          resolved = resolved + "&wdzoom=" + maxZoomDynamic.toString();
+        }
+        else if (props.zoom) {
+          resolved = resolved + "&wdzoom=" + props.zoom.toString();
+        }
 
         refContainer.current.innerHTML = '';
         refSession.current = null;
@@ -266,8 +394,7 @@ export function TopFrame(props: ITopFrameProps) {
           container: refContainer.current,
           height: '100%',
           width: '100%'
-        });
-
+        });   
         await refSession.current.init();
         await init(newBaseUrl, newPageName, opts.retry);
         reloaded = true;
@@ -328,7 +455,9 @@ export function TopFrame(props: ITopFrameProps) {
 
   React.useEffect(() => {
     if (refSession.current) {
+            
       const timer = setTimeout(() => {
+        
         reloadEmbed({ url: refUrl.current, label: undefined, retry: 0 })
       }, 750);
       return () => clearTimeout(timer);
@@ -336,7 +465,8 @@ export function TopFrame(props: ITopFrameProps) {
   }, [
     props.height, props.width, props.zoom,
     props.hideToolbars, props.hideBorders, props.hideDiagramBoundary,
-    props.disablePan, props.disableZoom, props.disablePanZoomWindow, props.disableHyperlinks
+    props.disablePan, props.disableZoom, props.disablePanZoomWindow, props.disableHyperlinks,
+    props.maxZoom
   ]);
 
   React.useEffect(() => {
