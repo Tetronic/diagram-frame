@@ -1,11 +1,32 @@
 .root {
   overflow: hidden;
   display: flex;
-  flex-direction: column,
+  flex-direction: column;
+}
+
+.diagramArea {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.loading {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
 }
 
 .diagram {
   flex: 1;
+  min-height: 0;
 
   iframe {
     border: 0

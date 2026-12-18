@@ -29,4 +29,4 @@ You can add webpart as a standard building block:
 
 ## Improvements
 
-- if auto zoom is on, the diagram reloads a bit too often (in total about 4 times). This is due to the visio api, which doesn't support hiding the diagram during resolution determination.
+- auto zoom no longer reloads the diagram: the file is loaded once and then fitted with the Visio API (`page.view.fitToWindow()`), and fitted again when the window is resized.

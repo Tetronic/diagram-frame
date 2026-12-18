@@ -21,5 +21,4 @@ export interface IWebPartProps {
 
   zoom: number;
   maxZoom: boolean;
-  widgetWidth: number;
 }

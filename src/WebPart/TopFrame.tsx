@@ -27,8 +27,20 @@ export function TopFrame(props: ITopFrameProps) {
 
   const windowSize = useSize();
 
-  // this needs useState, useRef is not sufficient (for the case the auto-zoom-factor is not enabled)
-  const [maxZoomDynamic, setMaxZoomDynamic] = React.useState(-1);
+  // the very first load runs without debounce delay (the delay is only useful while editing properties)
+  const refFirstLoad = React.useRef(true);
+
+  // Auto zoom: fit the active page into the embedded frame using the Visio API.
+  // This is applied to the already loaded diagram, so no second load of the file is needed.
+  const fitDiagramToWindow = async () => {
+    if (!refSession.current) {
+      return;
+    }
+    await Visio.run(refSession.current, async ctx => {
+      ctx.document.getActivePage().view.fitToWindow();
+      await ctx.sync();
+    });
+  }
 
 
   const getVisioLink = async (args: Visio.SelectionChangedEventArgs) => {
@@ -173,14 +185,17 @@ export function TopFrame(props: ITopFrameProps) {
           throw err;
         }
       }
-    })
+    });
+    if (props.maxZoom) {
+      await fitDiagramToWindow();
+    }
   }
 
   const getPage = async () => {
 
     
     return await Visio.run(refSession.current, async ctx => {
-      const page = ctx.document.getActivePage().load('name,width,height');
+      const page = ctx.document.getActivePage().load('name');
 
       // Prevents Visio Online from opening hyperlinks in a new tab on click,
       // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
@@ -221,36 +236,6 @@ export function TopFrame(props: ITopFrameProps) {
 
       await ctx.sync();
       console.log(`[DiagramFrame] get page returned '${page.name}'`);
-      if ((props.maxZoom) && (page.width !== -1) && (page.height !== -1)) {
-        // props.width or props.height is a string and has one of the following formats:
-        // - for using 100% of widget size: "100%""
-        // - for using 100% of window screen size: "100vw" or "100vh" (w for width and h for height)
-        // - for using 20 cm: "20cm"
-        // - for using 20 inch: "20in"
-        // - for using 20 mm: "20mm"
-        // - for using 20 points: "20pt"
-        // - for using 20 pixel: "20px"
-        let webPartWidthUnitType = -1;
-        let webPartHeightUnitType = -1;
-        if (props.width.length > 0) {
-          webPartWidthUnitType = getSizeUnitTypeBySizeString(props.width);
-        }
-        if (props.height.length > 0) {
-          webPartHeightUnitType = getSizeUnitTypeBySizeString(props.height);
-        }
-
-        let convertedWebPartWidth = -1;
-        let convertedWebPartHeight = -1;
-        convertedWebPartWidth = getNumberByWebPartPropertyString(props.width, webPartWidthUnitType);
-        convertedWebPartHeight = getNumberByWebPartPropertyString(props.height, webPartHeightUnitType);
-        // the zoom factor is now clear, so now it's necessary to execute another useEffect-Hook for the rendering. This happends when props.zoom is assigned.
-        props.zoom = getMaxZoomFactor(convertedWebPartWidth, convertedWebPartHeight, page.width, page.height, props.widgetWidth);
-        props.zoom = Math.round(props.zoom);
-        setMaxZoomDynamic(props.zoom);
-      } else if((!props.maxZoom) && (page.width !== -1) && (page.height !== -1)) {
-        setMaxZoomDynamic(-1);
-      }
-
       return page.name;
     })
   }
@@ -259,35 +244,25 @@ export function TopFrame(props: ITopFrameProps) {
     try {
       await Visio.run(refSession.current, async (ctx) => {
 
-        let loaded = false;
-        const onVisioDocumentLoaded = async (args: Visio.DocumentLoadCompleteEventArgs) => {
-          loaded = true;
+        // trying to call Visio online API before 'loaded' event results in all sort of odd errors on slow LAN
+        // can be tested by switching 'Slow 3G' for example in chrome dev tools.
+        // Wait for the event directly (instead of polling) so we continue as soon as the document is ready.
+        let resolveLoaded: () => void;
+        const loaded = new Promise<void>((resolve, reject) => {
+          resolveLoaded = resolve;
+          setTimeout(() => reject(new Error('Timeout while waiting for the diagram to load')), 10000);
+        });
 
-          // Prevents Visio Online from opening hyperlinks in a new tab on click,
-          // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
-          // ctx.document.view.disableHyperlinks = true;
-                    
-          // If Autozoom is on: 
-          // Show Visio-Iframe only after the loading process is done (to prevent multiple re-renderings). This happens if Autozoom sets props.zoom to NaN.
-          if (props.maxZoom && Number.isNaN(props.zoom)) {
-            setIsLoading(false);
-          }
+        const onVisioDocumentLoaded = async (args: Visio.DocumentLoadCompleteEventArgs) => {
           console.log(`[DiagramFrame] document loaded: ${args.success}`);
+          resolveLoaded();
         }
 
         ctx.document.onDocumentLoadComplete.add(onVisioDocumentLoaded);
 
         await ctx.sync();
 
-        // trying to call Visio online API before 'loaded' event results in all sort of odd errors on slow LAN
-        // cna be tested by switching 'Slow 3G' for example in chrone dev tools.
-        for (let i = 0; !loaded && i < 4*10; ++i) {
-          await sleep(250);
-        }
-
-        if (!loaded) {
-          throw new Error('Timeout while waiting for the diagram to load');
-        }
+        await loaded;
 
         ctx.document.onDocumentLoadComplete.remove(onVisioDocumentLoaded);
 
@@ -348,92 +323,6 @@ export function TopFrame(props: ITopFrameProps) {
     });
   }
 
-  const getMaxZoomFactor = (webPartWidthParam: number, webPartHeightParam: number, visioFileWidthParam: number, visioFileHeightParam: number,
-    widgetWidthParam: number) => {
-    
-    const currWindowWidthInPx = windowSize[0];
-    const currWindowHeightInPx = windowSize[1];
-
-    // dpi
-    const factorForPixelDensity = 96;
-
-    const visioFileWidthInPx = visioFileWidthParam * factorForPixelDensity;
-    const visioFileHeightInPx = visioFileHeightParam * factorForPixelDensity;
-    
-    const maxZoomX = widgetWidthParam / visioFileWidthInPx * 100;
-    const maxZoomY = (currWindowHeightInPx * webPartHeightParam / 100)  / visioFileHeightInPx * 100;
-
-    return maxZoomX > maxZoomY ? maxZoomY : maxZoomX;
-  }
-
-  // param sizeAsString expects one of the following formats:
-  // - for using 100% of widget (= WebPart) size: "100%""
-  // - for using 100% of window screen size: "100vw" or "100vh" (depending on width or height)
-  // - for using 20 cm: "20cm"
-  // - for using 20 inch: "20in"
-  // - for using 20 mm: "20mm"
-  // - for using 20 points: "20pt"
-  // - for using 20 pixel: "20px"
-  const getSizeUnitTypeBySizeString = (sizeAsString: string) => {
-    
-    let sizeUnitType = -1;
-    if (sizeAsString.length > 2) {
-      if (sizeAsString.indexOf("%") >= 0) {
-        sizeUnitType = 0;
-      } else if (sizeAsString.indexOf("v") >= 0) {
-        sizeUnitType = 1;
-      } else if (sizeAsString.indexOf("cm") >= 0) {
-        sizeUnitType = 2;
-      } else if (sizeAsString.indexOf("in") >= 0) {
-        sizeUnitType = 3;
-      } else if (sizeAsString.indexOf("mm") >= 0) {
-        sizeUnitType = 4;
-      } else if (sizeAsString.indexOf("pt") >= 0) {
-        sizeUnitType = 5;
-      } else if (sizeAsString.indexOf("px") >= 0) {
-        sizeUnitType = 6;
-      }
-    }
-    return sizeUnitType;
-
-  } 
-
-  // see function "getSizeUnitTypeBySizeString"
-  const getNumberByWebPartPropertyString = (propertyAsString: string, sizeUnitType: number) => {
-    let numberValue = -1;
-    
-    if ((sizeUnitType < 0) || (sizeUnitType > 6)) {
-      return numberValue;
-    }
-    let unitSubString = "";
-    switch(sizeUnitType) {
-      case 0:
-        unitSubString = "%";
-        break;
-      case 1:
-        unitSubString = "v";
-        break;
-      case 2:
-        unitSubString = "cm";
-        break;
-      case 3:
-        unitSubString = "in";
-        break;
-      case 4:
-        unitSubString = "mm";
-        break;
-      case 5:
-        unitSubString = "pt";
-        break;
-      case 6:
-        unitSubString = "px";
-        break;
-    }
-    numberValue = Number(propertyAsString.substring(0, propertyAsString.indexOf(unitSubString)));
-
-    return numberValue;
-  }
-
   const reloadEmbed = async (opts: { url: string, label: string, retry: number }) => {
 
     setError('');
@@ -451,14 +340,13 @@ export function TopFrame(props: ITopFrameProps) {
 
         let resolved = await Utils.resolveUrl(props.context, newBaseUrl);
 
-        if (maxZoomDynamic !== -1) {
-          resolved = resolved + "&wdzoom=" + maxZoomDynamic.toString();
-          // wdClickOnlyHyperlinks=true causes the tooltip of the office API to remove the "STRG"-text
-          if (props.enableNavigation) resolved = resolved + "&wdClickOnlyHyperlinks=true";
-        }
-        else if (props.zoom) {
+        // with auto zoom the zoom is applied after loading via fitDiagramToWindow(), so no wdzoom parameter is needed
+        if (!props.maxZoom && props.zoom) {
           resolved = resolved + "&wdzoom=" + props.zoom.toString();
-          if (props.enableNavigation) resolved = resolved + "&wdClickOnlyHyperlinks=true";
+        }
+        // wdClickOnlyHyperlinks=true causes the tooltip of the office API to remove the "STRG"-text
+        if ((props.maxZoom || props.zoom) && props.enableNavigation) {
+          resolved = resolved + "&wdClickOnlyHyperlinks=true";
         }
 
         refContainer.current.innerHTML = '';
@@ -516,7 +404,7 @@ export function TopFrame(props: ITopFrameProps) {
           if (!pageSet) {
             console.warn(`[DiagramFrame] Page mismatch, initiating reload`);
             if (opts.retry < 2) {
-              reloadEmbed({...opts,  retry: opts.retry + 1});
+              await reloadEmbed({...opts,  retry: opts.retry + 1});
               return;
             }
 
@@ -524,8 +412,13 @@ export function TopFrame(props: ITopFrameProps) {
           }
 
         } else {
+          // setPage applies the auto zoom itself
           await setPage(newPageNameOrDefault);
         }
+      }
+
+      if (reloaded && props.maxZoom) {
+        await fitDiagramToWindow();
       }
 
       if (opts?.label && props.enableNavigation && props.enableNavigationHeader || force) {
@@ -538,14 +431,24 @@ export function TopFrame(props: ITopFrameProps) {
       console.error(`[DiagramFrame] unable to initialize the diagram, ${err.message}`);
       setError(`${err}`);
     } finally {
-      // if autozoom is on: another loading is needed, so the loading is not here finished
-      if (!props.maxZoom) setIsLoading(false);
+      // the diagram is completely loaded (including auto zoom), so it can be shown now
+      setIsLoading(false);
     }
 
   }
 
+  // re-fit the diagram when the window size changes (no reload needed)
   React.useEffect(() => {
-    
+    if (props.maxZoom && refSession.current && refUrl.current) {
+      const timer = setTimeout(() => {
+        fitDiagramToWindow().catch(err => console.warn(`[DiagramFrame] unable to fit diagram to window ${err.message}`));
+      }, 250);
+      return () => clearTimeout(timer);
+    }
+  }, [windowSize[0], windowSize[1]]);
+
+  React.useEffect(() => {
+
     if (refSession.current) {
             
       const timer = setTimeout(() => {
@@ -562,6 +465,9 @@ export function TopFrame(props: ITopFrameProps) {
   ]);
 
   React.useEffect(() => {
+    // debounce only property changes (e.g. typing in the property pane), not the initial page load
+    const delay = refFirstLoad.current ? 0 : 750;
+    refFirstLoad.current = false;
     const timer = setTimeout(() => {
       setBreadcrumb([]);
       if (props.url) {
@@ -569,7 +475,7 @@ export function TopFrame(props: ITopFrameProps) {
         udpateBreadcrumb({...opts, label: strings.BreadcrumbLoading });
         reloadEmbed(opts);
       }
-    }, 750);
+    }, delay);
     return () => clearTimeout(timer);
   }, [props.url, props.startPage, props.enableNavigation, props.enableNavigationHeader, props.openHyperlinksInNewWindow, props.forceOpeningOfficeFilesOnline]);
 
@@ -586,14 +492,14 @@ export function TopFrame(props: ITopFrameProps) {
       }
       {error && <MessageBar onDismiss={() => setError('')} messageBarType={MessageBarType.severeWarning}>{error}</MessageBar>}
       {!props.url && <ErrorPlaceholder context={props.context} isReadOnly={props.isReadOnly} />}
-      <Stack 
-        horizontalAlign="center" 
-        verticalAlign="center" 
-        style={{ height: '200px', display: isLoading ? 'block': 'none' }} >
-        <Spinner size={SpinnerSize.large} label={strings.BreadcrumbLoading} />
-      </Stack>
-      <div className={styles.diagram} ref={refContainer} style={{ opacity: isLoading ? 0: 1 }} />
-      
+      <div className={styles.diagramArea}>
+        {/* the spinner is an overlay, so the diagram keeps its full size while loading (needed for auto zoom) */}
+        {isLoading && <div className={styles.loading}>
+          <Spinner size={SpinnerSize.large} label={strings.BreadcrumbLoading} />
+        </div>}
+        <div className={styles.diagram} ref={refContainer} style={{ opacity: isLoading ? 0: 1 }} />
+      </div>
+
 
     </ThemeProvider>
   );
