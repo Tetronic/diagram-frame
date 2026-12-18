@@ -2,7 +2,7 @@
   "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/package-solution.schema.json",
   "solution": {
     "developer": {
-      "name": "Nikolay Belykh",
+      "name": "Nikolay Belykh, Jens von der heide",
       "privacyUrl": "https://unmanagedvisio.com/products/diagram-frame-sharepoint-visio-web-part/privacy-policy",
       "termsOfUseUrl": "https://go.microsoft.com/fwlink/?linkid=2041178",
       "websiteUrl": "https://unmanagedvisio.com/products/diagram-frame-sharepoint-visio-web-part",
@@ -10,7 +10,7 @@
     },
     "name": "Diagram Frame WebPart",
     "id": "bc8110d6-2d34-408e-98c5-7f32eab887cb",
-    "version": "1.0.0.0",
+    "version": "1.6.0.0",
     "includeClientSideAssets": true,
     "isDomainIsolated": false,
     "skipFeatureDeployment": true

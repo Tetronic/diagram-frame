@@ -4,7 +4,7 @@ import { WebPartContext } from '@microsoft/sp-webpart-base';
 import { IWebPartProps } from './IWebPartProps';
 import { Utils } from './Utils';
 import { ErrorPlaceholder } from './components/ErrorPlaceholder';
-import { Breadcrumb, IBreadcrumbItem, MessageBar, MessageBarType, Spinner, Stack, ThemeProvider } from '@fluentui/react';
+import { Breadcrumb, IBreadcrumbItem, IStackTokens, MessageBar, MessageBarType, Spinner, SpinnerSize, Stack, ThemeProvider } from '@fluentui/react';
 import * as strings from 'WebPartStrings';
 import useSize from "./GetWindowSizes";
 
@@ -18,6 +18,7 @@ const sleep = async (ms: number) => await new Promise(r => setTimeout(r, ms));
 export function TopFrame(props: ITopFrameProps) {
 
   const refContainer = React.useRef<HTMLDivElement>(null);
+  
   const refUrl = React.useRef('');
 
   const refSession = React.useRef<OfficeExtension.EmbeddedSession>(null);
@@ -32,6 +33,11 @@ export function TopFrame(props: ITopFrameProps) {
 
   const getVisioLink = async (args: Visio.SelectionChangedEventArgs) => {
     return await Visio.run(refSession.current, async (ctx) => {
+      
+      // Prevents Visio Online from opening hyperlinks in a new tab on click,
+      // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
+      // ctx.document.view.disableHyperlinks = true;
+
       const [shapeName] = args.shapeNames;
       if (args.pageName && shapeName) {
         try {
@@ -114,19 +120,30 @@ export function TopFrame(props: ITopFrameProps) {
 
             let fileUrl = new URL(parsed.url);
 
-            if (isOfficeFileExtension(parsed.url)) {
+            let bolIsOfficeFile = isOfficeFileExtension(parsed.url);
+            if (bolIsOfficeFile) {
 
               if (props.forceOpeningOfficeFilesOnline) {
+                // alert("OPEN IN WEB APP");
                 fileUrl.searchParams.append('web', '1');
               } else {                
+                // alert("OPEN IN CLIENT APP");
                 fileUrl = new URL(getURLForOfficeExtension(parsed.url));
               }
             }
 
-            if (props.openHyperlinksInNewWindow)
-              window.open(fileUrl, '_blank');
-            else
-              document.location = fileUrl.toString();
+            // unfortunately, the office.js does not allow open pages in the same window. It always opens it natively in a new tab.
+            // So here, the link for same tabs can only work for links to office files
+            if (bolIsOfficeFile) {
+              if (props.openHyperlinksInNewWindow) {
+                // alert("OPEN IN NEW WINDOW");
+                window.open(fileUrl, '_blank');
+              }
+              else {
+                // alert("OPEN IN SAME WINDOW");
+                document.location = fileUrl.toString();
+              }
+            }
           } else {
             await deselectVisioShape(args);
             await reloadEmbed({...parsed, retry: 0 });
@@ -141,6 +158,11 @@ export function TopFrame(props: ITopFrameProps) {
   const setPage = async (startPage: string) => {
     await Visio.run(refSession.current, async ctx => {
       console.log(`[DiagramFrame] set page '${startPage}'`);
+
+      // Prevents Visio Online from opening hyperlinks in a new tab on click,
+      // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
+      // ctx.document.view.disableHyperlinks = true;
+
       try {
         ctx.document.setActivePage(startPage);
         await ctx.sync();
@@ -155,8 +177,48 @@ export function TopFrame(props: ITopFrameProps) {
   }
 
   const getPage = async () => {
+
+    
     return await Visio.run(refSession.current, async ctx => {
       const page = ctx.document.getActivePage().load('name,width,height');
+
+      // Prevents Visio Online from opening hyperlinks in a new tab on click,
+      // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
+      // ctx.document.view.disableHyperlinks = true;
+
+
+      // 3. Register the hover highlight handlers right here while 'doc' is in scope
+      /*ctx.document.onShapeMouseEnter.add(async (args: Visio.ShapeMouseEnterEventArgs) => {
+        await Visio.run(refSession.current, async (hoverCtx: Visio.RequestContext) => {
+          console.log("YES 1 MOUSEEVENT");
+          const shape = hoverCtx.document.getActivePage().shapes.getItem(args.shapeName);
+          shape.hyperlinks.load(['address', 'subAddress']);
+          await hoverCtx.sync();
+
+          // Only highlight shapes that actually have a link
+          if (!shape.isNullObject && shape.hyperlinks.items.length > 0) {
+            shape.view.highlight = { color: '#0078D4', width: 3 };
+            await hoverCtx.sync();
+          }
+        });
+      });*/
+
+      /*ctx.document.onShapeMouseLeave.add(async (args: Visio.ShapeMouseLeaveEventArgs) => {
+        await Visio.run(refSession.current, async (leaveCtx: Visio.RequestContext) => {
+          console.log("YES 2 MOUSEEVENT");
+          const shape = leaveCtx.document.getActivePage().shapes.getItem(args.shapeName);
+          await leaveCtx.sync();
+
+          if (!shape.isNullObject) {
+            shape.view.highlight = null;
+            await leaveCtx.sync();
+          }
+        });
+      });*/
+
+
+
+
       await ctx.sync();
       console.log(`[DiagramFrame] get page returned '${page.name}'`);
       if ((props.maxZoom) && (page.width !== -1) && (page.height !== -1)) {
@@ -200,6 +262,16 @@ export function TopFrame(props: ITopFrameProps) {
         let loaded = false;
         const onVisioDocumentLoaded = async (args: Visio.DocumentLoadCompleteEventArgs) => {
           loaded = true;
+
+          // Prevents Visio Online from opening hyperlinks in a new tab on click,
+          // while keeping shape.hyperlinks readable in your onSelectionChanged handler!
+          // ctx.document.view.disableHyperlinks = true;
+                    
+          // If Autozoom is on: 
+          // Show Visio-Iframe only after the loading process is done (to prevent multiple re-renderings). This happens if Autozoom sets props.zoom to NaN.
+          if (props.maxZoom && Number.isNaN(props.zoom)) {
+            setIsLoading(false);
+          }
           console.log(`[DiagramFrame] document loaded: ${args.success}`);
         }
 
@@ -381,23 +453,41 @@ export function TopFrame(props: ITopFrameProps) {
 
         if (maxZoomDynamic !== -1) {
           resolved = resolved + "&wdzoom=" + maxZoomDynamic.toString();
+          // wdClickOnlyHyperlinks=true causes the tooltip of the office API to remove the "STRG"-text
+          if (props.enableNavigation) resolved = resolved + "&wdClickOnlyHyperlinks=true";
         }
         else if (props.zoom) {
           resolved = resolved + "&wdzoom=" + props.zoom.toString();
+          if (props.enableNavigation) resolved = resolved + "&wdClickOnlyHyperlinks=true";
         }
 
         refContainer.current.innerHTML = '';
         refSession.current = null;
 
         console.log(`[DiagramFrame] loading '${newBaseUrl}#${newPageName}'`);
+        // the following line creates the console-log-message: "[DiagramFrame] loading ... "
         refSession.current = new OfficeExtension.EmbeddedSession(resolved, {
           container: refContainer.current,
           height: '100%',
           width: '100%'
         });   
+        
+        // refSession.current.init() actually shows the image on the ui (asynchronously).
+        // For the UI it creates two loading effects:
+        // => 1. Loading: It shows the Image with a horizontal loading line (on the top of the image) and grey background (see image "1. Loading.jpg")
+        // => 2. Loading: It shows the Image zoomed and with the office bottom frame and grey background (see image "2. Loading.jpg")
+        // It creates three console-log-messages:
+        // "Initializing WAC OWL bits script Doc.aspx:152:25282"
+        // "WacInitializer.complete: Trying to complete initialization. Doc.aspx:152:13229"
+        // "Success notification"
         await refSession.current.init();
+        // init() has the following effect in the UI: The previous line above shows the image with the office outer frame and init() removes the outer frame, so
+        // that the image is shown without border or any outer office frame.
+        // It creates one log console-log-messages:
+        // "[DiagramFrame] document loaded: true"
         await init(newBaseUrl, newPageName, opts.retry);
         reloaded = true;
+        
       }
 
       const oldPageNameOrDefault = oldPageName || refDefaultPageName.current[oldBaseUrl];
@@ -448,12 +538,14 @@ export function TopFrame(props: ITopFrameProps) {
       console.error(`[DiagramFrame] unable to initialize the diagram, ${err.message}`);
       setError(`${err}`);
     } finally {
-      setIsLoading(false);
+      // if autozoom is on: another loading is needed, so the loading is not here finished
+      if (!props.maxZoom) setIsLoading(false);
     }
 
   }
 
   React.useEffect(() => {
+    
     if (refSession.current) {
             
       const timer = setTimeout(() => {
@@ -490,12 +582,19 @@ export function TopFrame(props: ITopFrameProps) {
     <ThemeProvider className={styles.root} style={{ height: props.height, width: props.width }} >
       {props.enableNavigation && props.enableNavigationHeader && <Stack horizontal>
         <Stack.Item grow><Breadcrumb styles={{ root: { margin: 4 } }} items={breadcrumb} /></Stack.Item>
-        <Stack.Item align='center'>{isLoading && <Spinner />}</Stack.Item>
       </Stack>
       }
       {error && <MessageBar onDismiss={() => setError('')} messageBarType={MessageBarType.severeWarning}>{error}</MessageBar>}
       {!props.url && <ErrorPlaceholder context={props.context} isReadOnly={props.isReadOnly} />}
-      <div className={styles.diagram} ref={refContainer} />
+      <Stack 
+        horizontalAlign="center" 
+        verticalAlign="center" 
+        style={{ height: '200px', display: isLoading ? 'block': 'none' }} >
+        <Spinner size={SpinnerSize.large} label={strings.BreadcrumbLoading} />
+      </Stack>
+      <div className={styles.diagram} ref={refContainer} style={{ opacity: isLoading ? 0: 1 }} />
+      
+
     </ThemeProvider>
   );
 }
